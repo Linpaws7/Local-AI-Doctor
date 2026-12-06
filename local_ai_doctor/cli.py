@@ -79,7 +79,7 @@ def json_report(diagnosis: Diagnosis, *, include_atlas: bool = False) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-        args_list = sys.argv[1:] if argv is None else argv
+    args_list = sys.argv[1:] if argv is None else argv
     if args_list and args_list[0] == "--mcp":
         from .mcp_server import main as mcp_main
         return mcp_main(args_list[1:])
