@@ -1,5 +1,22 @@
 # Validation record
 
+## v0.2.0
+
+This update is based on the published Local AI Doctor commit `846d292d769eb1f0ceeccf7ef2c752026134bf83`. The recorded v0.2.0 runs below use Linux. The Windows results in the next section are for v0.1.0.
+
+| Check | Observed result |
+| --- | --- |
+| Core suite on Linux, Python 3.11.18, 3.12.16 and 3.13.5 | 55 passed on each interpreter. Five MCP protocol tests and one native Windows test skipped. |
+| MCP suite on Linux, Python 3.11.18 and 3.12.16 | 59 passed on each interpreter. The dependency-free install error test and one native Windows test skipped. Tested SDK 1.29.0 and 1.30.0 on Python 3.12, and SDK 1.30.0 on Python 3.11. |
+| Fresh virtual environments | Installed the core wheel without dependencies and checked the CLI. Installed the MCP extra and invoked both tools from a separate process using the installed package. |
+| MCP and probe boundaries | Exercised tool discovery, invalid argument rejection, secret omission, a live loopback fixture, a non-loopback endpoint, concurrent requests, and a stalled HTTP response. |
+| AI Error Atlas | Verified all 16 entry IDs against the deployed catalog and pinned GitHub source. |
+| GitHub Actions | Validated the workflow configuration locally. Native Windows and macOS CI for v0.2.0 remain pending. |
+
+These runs used no paid APIs. No hardware-backed GPU inference or desktop MCP client was exercised for v0.2.0.
+
+## v0.1.0 historical record
+
 Release version 0.1.0. Updated 6 December 2026 after native Windows validation.
 
 The live Windows runs were performed on a Windows x86-64 machine with an Intel integrated GPU (Intel Iris Xe), a CPU-only PyTorch build (`2.12.1+cpu`), and a live Ollama daemon (`0.40.17`). Earlier Linux runs from 5 December 2026 used a Linux workspace without GPU, PyTorch, or Ollama. Native macOS, NVIDIA CUDA hardware, AMD ROCm, and Apple MPS validation remain open. The Windows terminal screenshot in `docs/images/` comes from the labelled deterministic fixture.

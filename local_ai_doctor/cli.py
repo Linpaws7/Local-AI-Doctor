@@ -9,7 +9,7 @@ from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 
-from . import __version__
+from . import __version__, atlas
 from .checks import Diagnosis, diagnose
 
 STATUSES = ("PASS", "WARNING", "FAIL", "UNKNOWN")
@@ -20,7 +20,7 @@ def summary(diagnosis: Diagnosis) -> str:
     return "  |  ".join(f"{counts[status]} {status}" for status in STATUSES)
 
 
-def text_report(diagnosis: Diagnosis, verbose: bool = False) -> str:
+def text_report(diagnosis: Diagnosis, verbose: bool = False, *, include_atlas: bool = False) -> str:
     lines = [f"Local AI Doctor {__version__}  |  {diagnosis.system} / {diagnosis.architecture}", ""]
     for check in diagnosis.checks:
         lines.append(f"{check.status:<7}  {check.name:<22}  {check.evidence}")
@@ -34,10 +34,14 @@ def text_report(diagnosis: Diagnosis, verbose: bool = False) -> str:
                 f"  {check.name}", f"    Cause: {check.cause}",
                 f"    Try:   {check.fix}", f"    Docs:  {check.docs}",
             ]
+    if include_atlas and (references := atlas.related(diagnosis)):
+        lines += ["", "Related AI Error Atlas entries"]
+        for entry in references:
+            lines += [f"  {entry['title']}", f"    {entry['url']}"]
     return "\n".join(lines)
 
 
-def markdown_report(diagnosis: Diagnosis) -> str:
+def markdown_report(diagnosis: Diagnosis, *, include_atlas: bool = False) -> str:
     # All rendered text comes from allowlisted values and controlled templates in checks.py.
     lines = [
         "# Local AI Doctor diagnostic report", "",
@@ -54,11 +58,24 @@ def markdown_report(diagnosis: Diagnosis) -> str:
         if check.cause:
             lines += ["", f"- Probable cause: {check.cause}", f"- Recommended action: {check.fix}"]
         lines.append("")
+    if include_atlas and (references := atlas.related(diagnosis)):
+        lines += ["## Related AI Error Atlas entries", ""]
+        lines += [f"- [{entry['title']}]({entry['url']})" for entry in references]
+        lines.append("")
     return "\n".join(lines)
 
 
-def json_report(diagnosis: Diagnosis) -> str:
-    return json.dumps({"schema_version": 1, "doctor_version": __version__, **asdict(diagnosis)}, indent=2)
+def report_data(diagnosis: Diagnosis, *, include_atlas: bool = False) -> dict:
+    payload = {"schema_version": 1, "doctor_version": __version__, **asdict(diagnosis)}
+    for check in payload["checks"]:
+        del check["atlas_id"]
+    if include_atlas:
+        payload["atlas"] = atlas.related(diagnosis)
+    return payload
+
+
+def json_report(diagnosis: Diagnosis, *, include_atlas: bool = False) -> str:
+    return json.dumps(report_data(diagnosis, include_atlas=include_atlas), indent=2)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -73,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", metavar="NAME[:TAG]",
                         help="check whether a specific model is installed without printing its name")
     parser.add_argument("--skip-torch", action="store_true", help="skip the PyTorch subprocess import")
+    parser.add_argument("--atlas", action="store_true", help="include related AI Error Atlas links in the diagnosis")
     parser.add_argument("--strict", action="store_true", help="return exit code 1 when any check is FAIL")
     args = parser.parse_args(argv)
     if args.model is not None and not args.model.strip():
@@ -81,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.report:
         try:
             with args.report.open("x", encoding="utf-8", newline="\n") as output:
-                output.write(markdown_report(result))
+                output.write(markdown_report(result, include_atlas=args.atlas))
         except FileExistsError:
             print("Report file already exists. Specify a new filename.", file=sys.stderr)
             return 2
@@ -90,5 +108,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         if args.format == "text":
             print("Sanitised Markdown report saved.", file=sys.stderr)
-    print(json_report(result) if args.format == "json" else text_report(result, args.verbose))
+    if args.format == "json":
+        print(json_report(result, include_atlas=args.atlas))
+    else:
+        print(text_report(result, args.verbose, include_atlas=args.atlas))
     return int(args.strict and any(check.status == "FAIL" for check in result.checks))

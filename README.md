@@ -2,7 +2,7 @@
 
 Find out why Ollama or PyTorch cannot see your GPU, why Ollama refuses a connection, or why a model ended up on the CPU. Run one Python command to check the machine and get the next troubleshooting steps.
 
-**Standard library only · Windows-first · Read-only checks · Sanitised Markdown reports**
+**Zero-dependency CLI · Windows-first · Read-only checks · Optional MCP**
 
 ## Quick start
 
@@ -33,9 +33,26 @@ python -m pip install .
 local-ai-doctor
 ```
 
+## AI Error Atlas and MCP
+
+Add `--atlas` to include relevant [AI Error Atlas](https://linpaws7.github.io/AI-Error-Atlas/) links in the terminal, Markdown report, or JSON. Links are selected from observed conditions such as Ollama connection refusal or a missing model. The doctor resolves matches offline.
+
+```sh
+python -m local_ai_doctor --atlas --report doctor-report.md
+```
+
+To let a local MCP client request the same diagnostics, install the optional extra inside a virtual environment.
+
+```sh
+python -m pip install ".[mcp]"
+local-ai-doctor-mcp --version
+```
+
+The server exposes `diagnose_local_ai` and `lookup_atlas_error` over stdio. See the [MCP setup guide](docs/MCP.md) for a client configuration, supported checks, and privacy boundaries.
+
 ## Example output
 
-The first capture comes from a live Linux run. The second comes from a Windows fixture showing an NVIDIA driver that responds, PyTorch GPU access that fails, and a model placed entirely on CPU.
+These terminal captures are from v0.1.0. The first comes from a live Linux run. The second comes from a Windows fixture showing an NVIDIA driver that responds, PyTorch GPU access that fails, and a model placed entirely on CPU.
 
 ![Live Linux terminal output. Ollama refused the connection and no listener answered on the checked port.](docs/images/linux-run.png)
 
@@ -50,6 +67,7 @@ The first capture comes from a live Linux run. The second comes from a Windows f
 | Show guidance for `UNKNOWN` checks | `python -m local_ai_doctor --verbose` |
 | Skip importing PyTorch | `python -m local_ai_doctor --skip-torch` |
 | Get JSON on stdout | `python -m local_ai_doctor --format json` |
+| Attach related Atlas links | `python -m local_ai_doctor --atlas` |
 | Return exit code 1 when a check fails | `python -m local_ai_doctor --strict` |
 
 For `--model`, a reference without a tag is checked as `:latest`. Lookup compares the reference with names reported by the local daemon. It does not pull or load the model. `--report` creates a new Markdown file and preserves any file that already exists. The CLI exits with code 0 after completing the scan, or 1 for a reported `FAIL` when `--strict` is supplied. Usage and report-write errors exit with code 2.
@@ -96,24 +114,27 @@ The utility has no telemetry, accounts, paid APIs, or model downloads. Its HTTP 
 
 ## Test coverage and platform scope
 
-| Platform | Probe design | Verification in this release |
+| Platform | Probe design | Recorded verification |
 | --- | --- | --- |
-| Windows | Win32 memory counters, CIM graphics adapter discovery, Windows installation paths, NVIDIA and Ollama probes | Native Windows 11 unit suite (43 passed), fresh-venv CLI install, Intel adapter, CPU-only PyTorch, and live Ollama daemon + CPU model placement, plus simulated NVIDIA/CUDA failure fixtures. |
+| Windows | Win32 memory counters, CIM graphics adapter discovery, Windows installation paths, NVIDIA and Ollama probes | v0.1.0 native Windows 11 unit suite (43 passed), fresh-venv CLI install, Intel adapter, CPU-only PyTorch, and live Ollama daemon + CPU model placement, plus simulated NVIDIA/CUDA failure fixtures. |
 | Linux | `/proc/meminfo`, PCI sysfs, NVIDIA and Ollama probes | Native Linux CLI and package tests, simulated NVIDIA data, and live loopback HTTP integration tests with a fake daemon. |
 | macOS | `sysctl` total RAM, System Profiler graphics discovery, Apple MPS check through PyTorch | Parser and MPS rule fixtures. A native macOS CLI smoke run is included in CI. |
 
-Hardware-backed NVIDIA CUDA, AMD ROCm, and Apple MPS validation remain open. GitHub Actions defines a Windows, Linux, and macOS matrix. See [the validation record](docs/VALIDATION.md) for the recorded runs.
+GitHub Actions defines core and MCP tests for Windows, Linux, and macOS. See the [validation record](docs/VALIDATION.md) for the runs completed for v0.2.0 and the earlier Windows evidence.
 
 ## Related projects
 
 | Project | Focus |
 | --- | --- |
+| [MCP OS Doctor](https://github.com/brenordv/mcp-os-doctor) | General Windows system health, hardware sensors, event logs and processes through read-only MCP. |
+| [GPU MCP Server](https://github.com/pmady/gpu-mcp-server) | NVIDIA utilisation, memory, temperature, power and per-process metrics. |
+| [Context7](https://github.com/upstash/context7) | Current library documentation and examples for AI clients. |
 | [PyTorch `collect_env`](https://github.com/pytorch/pytorch/blob/main/torch/utils/collect_env.py) | Collects PyTorch environment details for framework troubleshooting. |
 | [NVIDIA CUDA Samples](https://github.com/NVIDIA/cuda-samples) | Includes CUDA runtime examples such as `deviceQuery` for device properties. |
 | [Spark Doctor](https://github.com/joeynyc/spark-doctor) | Diagnoses NVIDIA DGX Spark hardware and supported inference stacks. |
 | [Ollama troubleshooting](https://github.com/ollama/ollama/blob/main/docs/troubleshooting.mdx) | Explains service logs and hardware-specific troubleshooting. |
 
-Local AI Doctor focuses on the first report in a support thread. It combines device visibility, Python GPU access, local Ollama connectivity, and current model placement in one shareable report.
+Local AI Doctor gives a support thread or assistant evidence from the same machine about the Python runtime, GPU access, Ollama connectivity, and current model placement. It pairs specific findings with troubleshooting entries for the errors those findings can help explain.
 
 ## Contributing
 
@@ -123,4 +144,4 @@ Run the zero-dependency test suite from the repository root.
 python -m unittest discover -v
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for reporting issues, adding probes, and testing platform-specific changes. Local AI Doctor is released under the [MIT License](LICENSE).
+Install `.[mcp]` before running the suite to include the subprocess protocol tests. See [CONTRIBUTING.md](CONTRIBUTING.md) for reporting issues, adding probes, and testing platform-specific changes. Local AI Doctor is released under the [MIT License](LICENSE).

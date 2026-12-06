@@ -3,7 +3,9 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
@@ -34,6 +36,40 @@ class EndpointTests(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 self.assertEqual(p.local_endpoint(value).state, state)
+
+    def test_http_boundary_rejects_untrusted_targets_and_non_read_routes(self):
+        with patch.object(p.http.client, "HTTPConnection") as connection:
+            for host, port, route in (
+                ("example.invalid", 11434, "/api/version"), ("localhost", 11434, "/api/version"),
+                ("192.168.1.1", 11434, "/api/version"), ("127.0.0.1", 0, "/api/version"),
+                ("127.0.0.1", 11434, "/api/pull"), ("127.0.0.1", 11434, "/api/version?secret=1"),
+            ):
+                self.assertEqual(p.request(host, port, route), p.Response("invalid"))
+            connection.assert_not_called()
+
+    def test_response_deadline_interrupts_a_stalled_local_body(self):
+        release_handler = threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                release_handler.wait(4)
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            worker = threading.Thread(target=server.handle_request, daemon=True)
+            worker.start()
+            try:
+                with patch.object(p, "HTTP_RESPONSE_TIMEOUT", 0.2):
+                    result = p.request("127.0.0.1", server.server_port, "/api/version")
+                self.assertEqual(result, p.Response("timeout", connected=True))
+            finally:
+                release_handler.set()
+                worker.join(5)
 
     def test_distinguishes_refusal_and_timeout(self):
         with patch.object(p.http.client, "HTTPConnection") as constructor:
@@ -143,6 +179,21 @@ backends = SimpleNamespace(mps=None)
             with patch.dict(os.environ, PYTHONPATH=directory):
                 torch = p.read_torch(False)
         self.assertEqual(torch, p.Torch("ok", "2.7.0", "12.8", None, True, 2))
+
+    def test_mcp_uses_the_system_nvidia_tool_instead_of_path(self):
+        with (patch.object(p, "system_nvidia_smi", return_value="/usr/bin/nvidia-smi") as system_tool,
+              patch.object(p, "find_program") as path_tool,
+              patch.object(p, "run", return_value=p.Command("timeout")) as run):
+            self.assertEqual(p.read_nvidia("Linux", restricted=True).state, "timeout")
+            system_tool.assert_called_once_with("Linux")
+            path_tool.assert_not_called()
+            run.assert_called_once_with(["/usr/bin/nvidia-smi", "-q", "-x"], timeout=8)
+
+    def test_isolated_torch_probe_uses_sanitised_python_import_path(self):
+        missing = p.Command("ok", p.TORCH_MARKER + '{"state":"missing"}')
+        with patch.object(p, "run", return_value=missing) as run:
+            self.assertEqual(p.read_torch(False, isolated=True).state, "isolated_missing")
+            self.assertEqual(run.call_args.args[0][:4], [sys.executable, "-B", "-I", "-c"])
 
     def test_torch_skip_does_not_spawn(self):
         with patch.object(p, "run") as run:

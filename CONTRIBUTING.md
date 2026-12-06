@@ -25,3 +25,5 @@ python -m local_ai_doctor --skip-torch --format json
 ```
 
 List the OS, Python version and checks you ran in the pull request. Label simulated data and hardware-backed runs explicitly. If you change a platform probe, include native results when available.
+
+After installing `.[mcp]`, run `python -m unittest tests.test_mcp -v` for the local protocol tests. For Atlas changes, check each referenced ID against the upstream catalog, and add a fixture for an ambiguous or invalid excerpt. Keep the MCP input schemas closed and avoid including caller arguments in returned errors. [MCP and Atlas scope](docs/MCP.md)

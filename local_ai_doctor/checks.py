@@ -49,6 +49,7 @@ class Check:
     docs: str
     cause: str = ""
     fix: str = ""
+    atlas_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -145,7 +146,8 @@ def nvidia_checks(nvidia: p.Nvidia, vendors: tuple[str, ...] | None) -> tuple[Ch
     elif nvidia.state == "error" and (detected or nvidia.code in {8, 9, 10, 12, 15}):
         driver = replace(driver, status="FAIL", evidence=f"nvidia-smi exited with code {nvidia.code}.",
                          cause="NVIDIA hardware, driver initialization or NVML may be unavailable.",
-                         fix="Check nvidia-smi on the host and verify the installed NVIDIA driver.")
+                         fix="Check nvidia-smi on the host and verify the installed NVIDIA driver.",
+                         atlas_id="cuda-initialization-error" if nvidia.code in {9, 12} else None)
     elif detected or nvidia.state not in {"ok", "missing"}:
         evidence = {
             "ok": "nvidia-smi did not return both a driver version and a device.",
@@ -168,7 +170,8 @@ def nvidia_checks(nvidia: p.Nvidia, vendors: tuple[str, ...] | None) -> tuple[Ch
         if all(total is not None and free is not None and free < 1024 for total, free in nvidia.devices):
             vram = replace(vram, status="WARNING",
                            cause="Every reported NVIDIA GPU currently has less than 1 GiB free.",
-                           fix="Check existing GPU workloads and compare free VRAM with the model and context requirements.")
+                           fix="Check existing GPU workloads and compare free VRAM with the model and context requirements.",
+                           atlas_id="cuda-out-of-memory")
     else:
         vram = Check("vram", "GPU memory", "UNKNOWN", "Dedicated VRAM was not measured.", NVIDIA_SMI,
                      "The probe measures NVIDIA framebuffer memory where exposed. Some GPUs use shared RAM.",
@@ -181,7 +184,11 @@ def torch_check(torch: p.Torch, system: str) -> Check:
                     "The selected interpreter may lack an accessible PyTorch installation.",
                     "Run the doctor with the Python interpreter that launches your workload.")
     if torch.state == "skipped":
-        return replace(default, evidence="PyTorch probe skipped by request.", cause="--skip-torch was used.")
+        return replace(default, evidence="PyTorch probe skipped by request.", cause="The launch command included --skip-torch.")
+    if torch.state == "isolated_missing":
+        return replace(default, evidence="PyTorch is unavailable to this isolated Python subprocess.",
+                       cause="The MCP probe ignores user-site packages and PYTHONPATH.",
+                       fix="Install PyTorch in the MCP virtual environment or run the CLI in your workload environment.")
     if torch.state == "missing":
         return replace(default, evidence="PyTorch is not installed in this Python environment.",
                        cause="This interpreter cannot find PyTorch. Ollama runs independently of PyTorch.",
@@ -216,7 +223,8 @@ def torch_check(torch: p.Torch, system: str) -> Check:
     return Check("torch", "PyTorch GPU", "WARNING", f"{prefix}: no usable CUDA, ROCm or MPS reported ({build}).",
                  TORCH_MPS if system == "Darwin" else TORCH_INSTALL,
                  "CPU-only builds, incompatible drivers or device masking can cause this. CPU workloads can still work.",
-                 fix)
+                 fix, atlas_id=(
+                     "pytorch-cpu-only-build" if system != "Darwin" and not (torch.cuda_build or torch.hip_build) else None))
 
 
 def cuda_check(nvidia: p.Nvidia, torch: p.Torch) -> Check:
@@ -232,7 +240,8 @@ def cuda_check(nvidia: p.Nvidia, torch: p.Torch) -> Check:
         return Check("cuda", "CUDA compatibility", "WARNING", evidence, CUDA_DOC,
                      "PyTorch reports unavailable CUDA and its build targets a newer CUDA version than the driver reports. "
                      "NVIDIA minor-version compatibility can apply in some cases.",
-                     "Check NVIDIA's driver requirements for this wheel and try a supported driver and wheel combination.")
+                     "Check NVIDIA's driver requirements for this wheel and try a supported driver and wheel combination.",
+                     atlas_id="cuda-insufficient-driver")
     if not torch.cuda:
         return Check("cuda", "CUDA compatibility", "UNKNOWN", evidence, CUDA_DOC,
                      "The version comparison shows no ceiling mismatch, but PyTorch did not report CUDA available.",
@@ -296,7 +305,8 @@ def expected_model_check(models: list[dict] | None, expected: str) -> Check:
            for model in models):
         return base
     return replace(base, status="FAIL", evidence="The requested model is missing from this local daemon.",
-                   cause="The model tag may differ, or the model may be stored by another Ollama instance.")
+                   cause="The model tag may differ, or the model may be stored by another Ollama instance.",
+                   atlas_id="ollama-missing-model")
 
 
 def ollama_inventory(endpoint: p.Endpoint, installed: bool, system: str) -> OllamaInventory:
@@ -342,7 +352,8 @@ def ollama_inventory(endpoint: p.Endpoint, installed: bool, system: str) -> Olla
     if version.state == "refused":
         return OllamaInventory((install, replace(service, status="FAIL", evidence=f"Connection refused on local port {number}.",
                                  cause="Ollama may be stopped or listening on a different address or port.",
-                                 fix="Open the Ollama app or start ollama serve if needed. Confirm OLLAMA_HOST."),
+                                 fix="Open the Ollama app or start ollama serve if needed. Confirm OLLAMA_HOST.",
+                                 atlas_id="ollama-connection-refused"),
                 replace(port, status="PASS", evidence=f"No listener answered at the checked loopback address on port {number}.",
                         cause="", fix=""), tags, placement))
     if version.state in {"timeout", "io_error"}:
@@ -426,7 +437,8 @@ def running_check(check: Check, models: list[dict]) -> Check:
     return replace(check, status="PASS", evidence=evidence, cause="", fix="")
 
 
-def diagnose(skip_torch: bool = False, expected_model: str | None = None) -> Diagnosis:
+def diagnose(skip_torch: bool = False, expected_model: str | None = None, *,
+             restricted: bool = False) -> Diagnosis:
     system = platform.system()
     architecture = ARCHITECTURES.get(platform.machine().lower(), "Unknown")
     interpreter = python_check()
@@ -435,8 +447,8 @@ def diagnose(skip_torch: bool = False, expected_model: str | None = None) -> Dia
         return Diagnosis(system_name, architecture, (interpreter,))
     env = {key: os.environ[key] for key in ENV_KEYS if key in os.environ}
     vendors = p.read_adapters(system)
-    nvidia = p.read_nvidia(system)
-    torch = p.read_torch(skip_torch)
+    nvidia = p.read_nvidia(system, restricted=restricted)
+    torch = p.read_torch(skip_torch, isolated=restricted)
     disk = storage_checks(system, env.get("OLLAMA_MODELS"))
     return Diagnosis(system_name, architecture, (
         interpreter, memory_check(system, p.read_memory(system)), *disk,

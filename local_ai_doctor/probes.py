@@ -10,8 +10,10 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
+import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +22,8 @@ from urllib.parse import urlsplit
 MIB = 1024 ** 2
 GIB = 1024 ** 3
 HTTP_LIMIT = 2 * MIB
+HTTP_RESPONSE_TIMEOUT = 2.5
+OLLAMA_ROUTES = frozenset({"/api/version", "/api/tags", "/api/ps"})
 DEFAULT_OLLAMA_PORT = 11434
 WINDOWS_REFUSED = 10061
 TORCH_MARKER = "LOCAL_AI_DOCTOR_TORCH "
@@ -99,11 +103,11 @@ def run(args: list[str], timeout: float = 5) -> Command:
     return Command("ok" if result.returncode == 0 else "error", result.stdout, result.returncode)
 
 
-def windows_tool(*parts: str) -> str | None:
-    root = os.environ.get("SystemRoot")
+def windows_tool(*parts: str, variable: str = "SystemRoot") -> str | None:
+    root = os.environ.get(variable)
     if root:
         path = Path(root).joinpath(*parts)
-        if path.is_file():
+        if path.is_absolute() and not path.drive.startswith(("\\\\", "//")) and path.is_file():
             return str(path)
     return None
 
@@ -285,8 +289,20 @@ def nvidia_xml(output: str) -> Nvidia:
                   numeric_version(root.findtext("cuda_version")), devices)
 
 
-def read_nvidia(system: str) -> Nvidia:
-    program = find_program("nvidia-smi", system)
+def system_nvidia_smi(system: str) -> str | None:
+    """Find nvidia-smi in system locations without consulting PATH."""
+    if system == "Windows":
+        return (windows_tool("System32", "nvidia-smi.exe")
+                or windows_tool("NVIDIA Corporation", "NVSMI", "nvidia-smi.exe", variable="ProgramFiles"))
+    if system == "Linux":
+        for path in (Path("/usr/bin/nvidia-smi"), Path("/usr/lib/wsl/lib/nvidia-smi")):
+            if path.is_file():
+                return str(path)
+    return None
+
+
+def read_nvidia(system: str, *, restricted: bool = False) -> Nvidia:
+    program = system_nvidia_smi(system) if restricted else find_program("nvidia-smi", system)
     if not program:
         return Nvidia("missing")
     result = run([program, "-q", "-x"], timeout=8)
@@ -328,11 +344,12 @@ def torch_result(output: str) -> Torch:
         return Torch("invalid")
 
 
-def read_torch(skip: bool) -> Torch:
+def read_torch(skip: bool, *, isolated: bool = False) -> Torch:
     if skip:
         return Torch("skipped")
-    result = run([sys.executable, "-B", "-P", "-c", TORCH_CODE], timeout=30)
-    return torch_result(result.stdout) if result.state == "ok" else Torch(result.state)
+    result = run([sys.executable, "-B", "-I" if isolated else "-P", "-c", TORCH_CODE], timeout=30)
+    torch = torch_result(result.stdout) if result.state == "ok" else Torch(result.state)
+    return Torch("isolated_missing") if isolated and torch.state == "missing" else torch
 
 
 @dataclass(frozen=True)
@@ -386,17 +403,39 @@ class Response:
 
 
 def request(host: str, port: int, route: str) -> Response:
-    # The CLI passes literal loopback IPs only. HTTPConnection does not use proxies or redirects.
+    # Validate at the I/O boundary as well as when interpreting OLLAMA_HOST.
+    try:
+        loopback = ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback or route not in OLLAMA_ROUTES or type(port) is not int or not 1 <= port <= 65535:
+        return Response("invalid")
     connection = http.client.HTTPConnection(host, port, timeout=1.5)
     connected = False
+    watchdog = None
+    deadline_reached = threading.Event()
+
+    def stop_response(sock: socket.socket) -> None:
+        deadline_reached.set()
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
     try:
         connection.connect()
         connected = True
+        # Socket timeouts limit inactivity. A watchdog also bounds a slowly streamed response.
+        watchdog = threading.Timer(HTTP_RESPONSE_TIMEOUT, stop_response, (connection.sock,))
+        watchdog.daemon = True
+        watchdog.start()
         connection.request("GET", route, headers={"Accept": "application/json"})
         with connection.getresponse() as response:
             if response.status != 200:
                 return Response("http_error", status=response.status, connected=True)
             body = response.read(HTTP_LIMIT + 1)
+            if deadline_reached.is_set():
+                return Response("timeout", connected=True)
             if len(body) > HTTP_LIMIT:
                 return Response("oversize", connected=True)
         data = json.loads(body)
@@ -406,10 +445,14 @@ def request(host: str, port: int, route: str) -> Response:
     except TimeoutError:
         return Response("timeout", connected=connected)
     except OSError as error:
+        if deadline_reached.is_set():
+            return Response("timeout", connected=connected)
         if error.errno in {errno.ECONNREFUSED, WINDOWS_REFUSED} and not connected:
             return Response("refused")
         return Response("io_error", connected=connected)
     except (ValueError, RecursionError, http.client.HTTPException):
-        return Response("invalid", connected=connected)
+        return Response("timeout" if deadline_reached.is_set() else "invalid", connected=connected)
     finally:
+        if watchdog is not None:
+            watchdog.cancel()
         connection.close()
