@@ -1,0 +1,36 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Linpaws7/local-ai-doctor",
+  "title": "Local AI Doctor",
+  "description": "Read-only local AI diagnostics for GPUs, CUDA, PyTorch and Ollama, with troubleshooting guidance.",
+  "repository": {
+    "url": "https://github.com/Linpaws7/Local-AI-Doctor",
+    "source": "github"
+  },
+  "version": "0.2.2",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "local-ai-doctor",
+      "version": "0.2.2",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "local-ai-doctor[mcp]==0.2.2"
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "named",
+          "name": "--mcp"
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
