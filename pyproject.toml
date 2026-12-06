@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-ai-doctor"
+version = "0.1.0"
+description = "Read-only diagnostics for local AI on Windows, Linux and macOS"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.scripts]
+local-ai-doctor = "local_ai_doctor.cli:main"
+
+[tool.setuptools]
+packages = ["local_ai_doctor"]
