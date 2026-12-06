@@ -145,3 +145,5 @@ python -m unittest discover -v
 ```
 
 Install `.[mcp]` before running the suite to include the subprocess protocol tests. See [CONTRIBUTING.md](CONTRIBUTING.md) for reporting issues, adding probes, and testing platform-specific changes. Local AI Doctor is released under the [MIT License](LICENSE).
+
+<!-- mcp-name: io.github.Linpaws7/local-ai-doctor -->
